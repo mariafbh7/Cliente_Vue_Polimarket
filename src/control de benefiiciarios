@@ -1,0 +1,431 @@
+/**
+ * Centraliza todas las validaciones de beneficiarios que antes estaban repetidas
+ * en los métodos gestionarPagosXXX.
+ *
+ * @param archivosEntity  Archivo asociado al pago (para acuerdo, indicadores, etc.)
+ * @param pagoTercero     Pago que se está validando (usa modo de pago, productos, banco, valor, etc.)
+ * @return                Resultado de la validación (ok / error / si quedó MOVIL / beneficiario usado)
+ */
+private ValidacionBeneficiario validarBeneficiarioParaPago(ArchivosEntity archivosEntity,
+                                                           PagosTerceroEntity pagoTercero) {
+
+    LOGGER.debug("APLICA control de beneficiarios.");
+
+    String strMensajeError = "";
+    BeneficiariosEntity beneficiario = null;
+    String llavePago;
+    String llaveBeneficiario;
+    Boolean blnCtrlBeneficiario;
+    boolean existeBeneficiario = false;
+
+    // =========================================================
+    // CASO 1: Forma de pago con producto (2, 3, 5)
+    // =========================================================
+    if ("2".equals(pagoTercero.getStrModoPago())
+            || "3".equals(pagoTercero.getStrModoPago())
+            || "5".equals(pagoTercero.getStrModoPago())) {
+
+        // 1. Buscar beneficiario con producto destino
+        beneficiario = adminBeneficiariosEJB.getBeneficiariosEntityfindBeneficiarioCB(
+                archivosEntity.getNumIdAcuerdo(),
+                Utilidades.EsVacio(pagoTercero.getStrNumeroProductoDestino())
+                        ? " "
+                        : pagoTercero.getStrNumeroProductoDestino(),
+                pagoTercero.getStrCodigoProductoDestino(),
+                pagoTercero.getStrCodigoBanco(),
+                pagoTercero.getStrIdentBeneficiario()
+        );
+
+        // Reintento usando substring(1) si aplica
+        if (Utilidades.EsVacio(beneficiario)
+                && !Utilidades.EsVacio(pagoTercero.getStrNumeroProductoDestino())
+                && pagoTercero.getStrNumeroProductoDestino().length() > 1) {
+
+            beneficiario = adminBeneficiariosEJB.getBeneficiariosEntityfindBeneficiarioCB(
+                    archivosEntity.getNumIdAcuerdo(),
+                    pagoTercero.getStrNumeroProductoDestino().substring(1),
+                    pagoTercero.getStrCodigoProductoDestino(),
+                    pagoTercero.getStrCodigoBanco(),
+                    pagoTercero.getStrIdentBeneficiario()
+            );
+        }
+
+        // Construir llave del beneficiario
+        llaveBeneficiario = Utilidades.EsVacio(beneficiario)
+                ? " "
+                : UtilidadesLocal.armarLlaveBeneficiario(
+                        beneficiario.getStrNumeroProducto(),
+                        beneficiario.getStrCodigoProducto(),
+                        beneficiario.getStrCodigoBanco().getPkBancoCodigo(),
+                        beneficiario.getStrIdentificacion(),
+                        beneficiario.getStrCuentaMaestra()
+                );
+
+        // ---------------------------------------------------------
+        // Subcaso 1A: Acuerdo con cuenta maestra obligatoria
+        // ---------------------------------------------------------
+        if (ConstantesEnum.DomSiNoEnum.SI.getObligatorio()
+                .equals(archivosEntity.getNumIdAcuerdo().getStrIndCuentaMaestra())) {
+
+            llavePago = UtilidadesLocal.armarLlaveBeneficiario(
+                    pagoTercero.getStrNumeroProductoDestino(),
+                    pagoTercero.getStrCodigoProductoDestino(),
+                    pagoTercero.getStrCodigoBanco().getPkBancoCodigo(),
+                    pagoTercero.getStrIdentBeneficiario(),
+                    pagoTercero.getStrNumeroProductoOrigen()
+            );
+
+            LOGGER.debug("llavePago : '" + llavePago + "'");
+            LOGGER.debug("llaveBeneficiario : '" + llaveBeneficiario + "'");
+
+            if (!llavePago.equals(llaveBeneficiario)) {
+                // Intento sin producto origen
+                llavePago = UtilidadesLocal.armarLlaveBeneficiario(
+                        pagoTercero.getStrNumeroProductoDestino(),
+                        pagoTercero.getStrCodigoProductoDestino(),
+                        pagoTercero.getStrCodigoBanco().getPkBancoCodigo(),
+                        pagoTercero.getStrIdentBeneficiario(),
+                        null
+                );
+                if (!llavePago.equals(llaveBeneficiario)) {
+                    LOGGER.error("Falló control de beneficiarios, beneficiario no encontrado. Producto destino:["
+                            + pagoTercero.getStrNumeroProductoDestino()
+                            + "] Codigo producto destino:["
+                            + pagoTercero.getStrCodigoProductoDestino()
+                            + "] Banco:["
+                            + pagoTercero.getStrCodigoBanco().getPkBancoCodigo()
+                            + "] Producto origen:["
+                            + pagoTercero.getStrNumeroProductoOrigen()
+                            + "] Identificacion beneficiario:["
+                            + pagoTercero.getStrIdentBeneficiario() + "]");
+                    strMensajeError = "Falló control de beneficiarios, beneficiario no encontrado. ";
+                    existeBeneficiario = false;
+                } else {
+                    existeBeneficiario = true;
+                }
+            } else {
+                existeBeneficiario = true;
+            }
+
+            if (existeBeneficiario) {
+                blnCtrlBeneficiario = Boolean.FALSE;
+
+                if (Utilidades.EsVacio(beneficiario.getPtrTblBeneficiariosAuxList2())) {
+                    LOGGER.debug("Beneficiario identificado como GLOBAL. Producto:["
+                            + beneficiario.getStrNumeroProducto()
+                            + "] Codigo producto:["
+                            + beneficiario.getStrCodigoProducto()
+                            + "] Banco:["
+                            + beneficiario.getStrCodigoBanco().getPkBancoCodigo()
+                            + "] Identificacion beneficiario:["
+                            + beneficiario.getStrIdentificacion() + "]");
+                    blnCtrlBeneficiario = Boolean.TRUE;
+                } else {
+                    LOGGER.debug("Producto origen a validar en beneficiarios:["
+                            + pagoTercero.getStrNumeroProductoOrigen() + "]");
+                    for (BeneficiariosAuxEntity beneficiariosAux :
+                            beneficiario.getPtrTblBeneficiariosAuxList2()) {
+
+                        if (Utilidades.EsVacio(beneficiariosAux.getNumIdCuentaAuxiliar())) {
+                            LOGGER.debug("Beneficiario identificado como ESPECIFICO ACUERDO. Producto:["
+                                    + beneficiariosAux.getNumIdBeneficiario().getStrNumeroProducto()
+                                    + "] Codigo producto:["
+                                    + beneficiariosAux.getNumIdBeneficiario().getStrCodigoProducto()
+                                    + "] Banco:["
+                                    + beneficiariosAux.getNumIdBeneficiario().getStrCodigoBanco().getPkBancoCodigo()
+                                    + "] Identificacion beneficiario:["
+                                    + beneficiariosAux.getNumIdBeneficiario().getStrIdentificacion() + "]");
+                            if (pagoTercero.getStrNumeroProductoOrigen()
+                                    .equals(beneficiariosAux.getNumIdAcuerdo().getStrAcuerdo())) {
+                                LOGGER.debug("Beneficiario encontrado como ESPECIFICO ACUERDO...["
+                                        + beneficiariosAux.getNumIdAcuerdo().getStrAcuerdo() + "]");
+                                blnCtrlBeneficiario = Boolean.TRUE;
+                                break;
+                            }
+                        } else {
+                            LOGGER.debug("Beneficiario identificado como ESPECIFICO AUXILIAR. Producto:["
+                                    + beneficiariosAux.getNumIdBeneficiario().getStrNumeroProducto()
+                                    + "] Codigo producto:["
+                                    + beneficiariosAux.getNumIdBeneficiario().getStrCodigoProducto()
+                                    + "] Banco:["
+                                    + beneficiariosAux.getNumIdBeneficiario().getStrCodigoBanco().getPkBancoCodigo()
+                                    + "] Identificacion beneficiario:["
+                                    + beneficiariosAux.getNumIdBeneficiario().getStrIdentificacion() + "]");
+                            if (pagoTercero.getStrNumeroProductoOrigen()
+                                    .equals(beneficiariosAux.getNumIdCuentaAuxiliar().getStrNumeroProducto())) {
+                                LOGGER.debug("Beneficiario encontrado como ESPECIFICO AUXILIAR...["
+                                        + beneficiariosAux.getNumIdCuentaAuxiliar().getStrNumeroProducto() + "]");
+                                blnCtrlBeneficiario = Boolean.TRUE;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (!blnCtrlBeneficiario) {
+                    LOGGER.error("Falló control de beneficiarios, beneficiario no cumple regla. Producto origen:["
+                            + pagoTercero.getStrNumeroProductoOrigen()
+                            + "] Producto destino:["
+                            + pagoTercero.getStrCodigoProductoDestino() + "]");
+                    strMensajeError += "Falló control de beneficiarios, beneficiario no cumple regla. ";
+                }
+
+                if ((TiposServicioLocalEnum.CONTROL.getVal().equals(beneficiario.getStrTipoServicio())
+                        || TiposServicioLocalEnum.AVISO_CONTROL.getVal().equals(beneficiario.getStrTipoServicio()))
+                        && pagoTercero.getNumValorPago().compareTo(beneficiario.getNumValorMaxPago()) > 0) {
+
+                    LOGGER.error("Valor de archivo: [" + pagoTercero.getNumValorPago()
+                            + "], supera monto máximo permitido para el beneficiario: ["
+                            + beneficiario.getNumValorMaxPago() + "]");
+                    strMensajeError = "Valor de archivo: [" + pagoTercero.getNumValorPago()
+                            + "] supera monto máximo permitido para el beneficiario: ["
+                            + beneficiario.getNumValorMaxPago() + "]";
+                    pagoTercero.setStrTipoPagoInmediato(
+                            ConstantesLocalEnum.TipoPagoInmediatoLocalEnum.NO_APLICA.getVal());
+                }
+            }
+
+        // ---------------------------------------------------------
+        // Subcaso 1B: SIN cuenta maestra obligatoria
+        // ---------------------------------------------------------
+        } else {
+            if (!archivosEntity.getNumIdAcuerdo().getStrAcuerdo()
+                        .equals(pagoTercero.getStrNumeroProductoDestino())
+                && Utilidades.EsVacio(
+                        adminCuentasAuxiliaresEJB.getCuentaAuxiliarFindAcuerdoCuenta(
+                                archivosEntity.getNumIdAcuerdo(),
+                                pagoTercero.getStrNumeroProductoDestino()
+                        ))) {
+
+                llavePago = UtilidadesLocal.armarLlaveBeneficiario(
+                        pagoTercero.getStrNumeroProductoDestino(),
+                        pagoTercero.getStrCodigoProductoDestino(),
+                        pagoTercero.getStrCodigoBanco().getPkBancoCodigo(),
+                        pagoTercero.getStrIdentBeneficiario(),
+                        null
+                );
+
+                if (!llavePago.equals(llaveBeneficiario)) {
+                    LOGGER.error("Falló control de beneficiarios, beneficiario no encontrado. Producto destino:["
+                            + pagoTercero.getStrNumeroProductoDestino()
+                            + "] Codigo producto destino:["
+                            + pagoTercero.getStrCodigoProductoDestino()
+                            + "] Banco:["
+                            + pagoTercero.getStrCodigoBanco().getPkBancoCodigo()
+                            + "] Identificacion beneficiario:["
+                            + pagoTercero.getStrIdentBeneficiario() + "]");
+                    strMensajeError = "Falló control de beneficiarios, beneficiario no encontrado. ";
+                } else {
+                    blnCtrlBeneficiario = Boolean.FALSE;
+
+                    if (Utilidades.EsVacio(beneficiario.getPtrTblBeneficiariosAuxList2())) {
+                        LOGGER.debug("Beneficiario identificado como GLOBAL. Producto:["
+                                + beneficiario.getStrNumeroProducto()
+                                + "] Codigo producto:["
+                                + beneficiario.getStrCodigoProducto()
+                                + "] Banco:["
+                                + beneficiario.getStrCodigoBanco().getPkBancoCodigo()
+                                + "] Identificacion beneficiario:["
+                                + beneficiario.getStrIdentificacion() + "]");
+                        blnCtrlBeneficiario = Boolean.TRUE;
+                    } else {
+                        LOGGER.debug("Producto origen a validar en beneficiarios:["
+                                + pagoTercero.getStrNumeroProductoOrigen() + "]");
+                        for (BeneficiariosAuxEntity beneficiariosAux :
+                                beneficiario.getPtrTblBeneficiariosAuxList2()) {
+
+                            if (Utilidades.EsVacio(beneficiariosAux.getNumIdCuentaAuxiliar())) {
+                                LOGGER.debug("Beneficiario identificado como ESPECIFICO ACUERDO. Producto:["
+                                        + beneficiariosAux.getNumIdBeneficiario().getStrNumeroProducto()
+                                        + "] Codigo producto:["
+                                        + beneficiariosAux.getNumIdBeneficiario().getStrCodigoProducto()
+                                        + "] Banco:["
+                                        + beneficiariosAux.getNumIdBeneficiario().getStrCodigoBanco().getPkBancoCodigo()
+                                        + "] Identificacion beneficiario:["
+                                        + beneficiariosAux.getNumIdBeneficiario().getStrIdentificacion() + "]");
+                                if (pagoTercero.getStrNumeroProductoOrigen()
+                                        .equals(beneficiariosAux.getNumIdAcuerdo().getStrAcuerdo())) {
+                                    LOGGER.debug("Beneficiario encontrado como ESPECIFICO ACUERDO...["
+                                            + beneficiariosAux.getNumIdAcuerdo().getStrAcuerdo() + "]");
+                                    blnCtrlBeneficiario = Boolean.TRUE;
+                                    break;
+                                }
+                            } else {
+                                LOGGER.debug("Beneficiario identificado como ESPECIFICO AUXILIAR. Producto:["
+                                        + beneficiariosAux.getNumIdBeneficiario().getStrNumeroProducto()
+                                        + "] Codigo producto:["
+                                        + beneficiariosAux.getNumIdBeneficiario().getStrCodigoProducto()
+                                        + "] Banco:["
+                                        + beneficiariosAux.getNumIdBeneficiario().getStrCodigoBanco().getPkBancoCodigo()
+                                        + "] Identificacion beneficiario:["
+                                        + beneficiariosAux.getNumIdBeneficiario().getStrIdentificacion() + "]");
+                                if (pagoTercero.getStrNumeroProductoOrigen()
+                                        .equals(beneficiariosAux.getNumIdCuentaAuxiliar().getStrNumeroProducto())) {
+                                    LOGGER.debug("Beneficiario encontrado como ESPECIFICO AUXILIAR...["
+                                            + beneficiariosAux.getNumIdCuentaAuxiliar().getStrNumeroProducto() + "]");
+                                    blnCtrlBeneficiario = Boolean.TRUE;
+
+                                    // En este caso, tu lógica actual marcaba el pago como MOVIL
+                                    pagoTercero.setStrTipoPagoInmediato(
+                                            ConstantesLocalEnum.TipoPagoInmediatoLocalEnum.MOVIL.getVal());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (!blnCtrlBeneficiario) {
+                        LOGGER.error("Falló control de beneficiarios, beneficiario no cumple regla. Producto origen:["
+                                + pagoTercero.getStrNumeroProductoOrigen()
+                                + "] Producto destino:["
+                                + pagoTercero.getStrCodigoProductoDestino() + "]");
+                        strMensajeError += "Falló control de beneficiarios, beneficiario no cumple regla. ";
+                    }
+
+                    if ((TiposServicioLocalEnum.CONTROL.getVal().equals(beneficiario.getStrTipoServicio())
+                            || TiposServicioLocalEnum.AVISO_CONTROL.getVal().equals(beneficiario.getStrTipoServicio()))
+                            && pagoTercero.getNumValorPago().compareTo(beneficiario.getNumValorMaxPago()) > 0) {
+
+                        LOGGER.error("Valor de archivo: [" + pagoTercero.getNumValorPago()
+                                + "], supera monto máximo permitido para el beneficiario: ["
+                                + beneficiario.getNumValorMaxPago() + "]");
+                        strMensajeError = "Valor de archivo: [" + pagoTercero.getNumValorPago()
+                                + "] supera monto máximo permitido para el beneficiario: ["
+                                + beneficiario.getNumValorMaxPago() + "]";
+                        pagoTercero.setStrTipoPagoInmediato(
+                                ConstantesLocalEnum.TipoPagoInmediatoLocalEnum.NO_APLICA.getVal());
+                    }
+                }
+            } else {
+                LOGGER.debug("NO APLICA control de beneficarios ya que cuenta destino es una auxiliar");
+            }
+        }
+
+    // =========================================================
+    // CASO 2: Forma de pago SIN producto (otros modos)
+    // =========================================================
+    } else {
+        LOGGER.debug("Forma de pago [" + pagoTercero.getStrModoPago()
+                + "] se valida beneficiario SIN PRODUCTO.");
+
+        beneficiario = adminBeneficiariosEJB.getBeneficiariosEntityfindBeneficiarioCBSinCta(
+                archivosEntity.getNumIdAcuerdo(),
+                pagoTercero.getStrCodigoBanco(),
+                pagoTercero.getStrIdentBeneficiario()
+        );
+
+        llaveBeneficiario = Utilidades.EsVacio(beneficiario)
+                ? " "
+                : UtilidadesLocal.armarLlaveBeneficiario(
+                        beneficiario.getStrIdentificacion(),
+                        ConstantesLocalEnum.TiposProductosLocalEnum.CORRIENTE.getVal(),
+                        beneficiario.getStrCodigoBanco().getPkBancoCodigo(),
+                        beneficiario.getStrIdentificacion(),
+                        null
+                );
+
+        llavePago = UtilidadesLocal.armarLlaveBeneficiario(
+                pagoTercero.getStrIdentBeneficiario(),
+                ConstantesLocalEnum.TiposProductosLocalEnum.CORRIENTE.getVal(),
+                pagoTercero.getStrCodigoBanco().getPkBancoCodigo(),
+                pagoTercero.getStrIdentBeneficiario(),
+                null
+        );
+
+        if (!llavePago.equals(llaveBeneficiario)) {
+            LOGGER.error("Falló control de beneficiarios, beneficiario no encontrado. "
+                    + "Producto destino(igual a la identificacion):["
+                    + pagoTercero.getStrIdentBeneficiario()
+                    + "] Codigo producto destino Corriente por defecto[] Banco:["
+                    + pagoTercero.getStrCodigoBanco().getPkBancoCodigo()
+                    + "] Identificacion beneficiario:["
+                    + pagoTercero.getStrIdentBeneficiario() + "]");
+            strMensajeError = "Falló control de beneficiarios, beneficiario no encontrado. ";
+        } else {
+            blnCtrlBeneficiario = Boolean.FALSE;
+
+            if (Utilidades.EsVacio(beneficiario.getPtrTblBeneficiariosAuxList2())) {
+                LOGGER.debug("Beneficiario identificado como GLOBAL. Producto:["
+                        + beneficiario.getStrNumeroProducto()
+                        + "] Codigo producto:["
+                        + beneficiario.getStrCodigoProducto()
+                        + "] Banco:["
+                        + beneficiario.getStrCodigoBanco().getPkBancoCodigo()
+                        + "] Identificacion beneficiario:["
+                        + beneficiario.getStrIdentificacion() + "]");
+                blnCtrlBeneficiario = Boolean.TRUE;
+            } else {
+                LOGGER.debug("Producto origen a validar en beneficiarios:["
+                        + pagoTercero.getStrNumeroProductoOrigen() + "]");
+                for (BeneficiariosAuxEntity beneficiariosAux :
+                        beneficiario.getPtrTblBeneficiariosAuxList2()) {
+
+                    if (Utilidades.EsVacio(beneficiariosAux.getNumIdCuentaAuxiliar())) {
+                        LOGGER.debug("Beneficiario identificado como ESPECIFICO ACUERDO. Producto:["
+                                + beneficiariosAux.getNumIdBeneficiario().getStrNumeroProducto()
+                                + "] Codigo producto:["
+                                + beneficiariosAux.getNumIdBeneficiario().getStrCodigoProducto()
+                                + "] Banco:["
+                                + beneficiariosAux.getNumIdBeneficiario().getStrCodigoBanco().getPkBancoCodigo()
+                                + "] Identificacion beneficiario:["
+                                + beneficiariosAux.getNumIdBeneficiario().getStrIdentificacion() + "]");
+                        if (pagoTercero.getStrNumeroProductoOrigen()
+                                .equals(beneficiariosAux.getNumIdAcuerdo().getStrAcuerdo())) {
+                            LOGGER.debug("Beneficiario encontrado como ESPECIFICO ACUERDO...["
+                                    + beneficiariosAux.getNumIdAcuerdo().getStrAcuerdo() + "]");
+                            blnCtrlBeneficiario = Boolean.TRUE;
+                            break;
+                        }
+                    } else {
+                        LOGGER.debug("Beneficiario identificado como ESPECIFICO AUXILIAR. Producto:["
+                                + beneficiariosAux.getNumIdBeneficiario().getStrNumeroProducto()
+                                + "] Codigo producto:["
+                                + beneficiariosAux.getNumIdBeneficiario().getStrCodigoProducto()
+                                + "] Banco:["
+                                + beneficiariosAux.getNumIdBeneficiario().getStrCodigoBanco().getPkBancoCodigo()
+                                + "] Identificacion beneficiario:["
+                                + beneficiariosAux.getNumIdBeneficiario().getStrIdentificacion() + "]");
+                        if (pagoTercero.getStrNumeroProductoOrigen()
+                                .equals(beneficiariosAux.getNumIdCuentaAuxiliar().getStrNumeroProducto())) {
+                            LOGGER.debug("Beneficiario encontrado como ESPECIFICO AUXILIAR...["
+                                    + beneficiariosAux.getNumIdCuentaAuxiliar().getStrNumeroProducto() + "]");
+                            blnCtrlBeneficiario = Boolean.TRUE;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (!blnCtrlBeneficiario) {
+                LOGGER.error("Falló control de beneficiarios, beneficiario no cumple regla. Producto origen:["
+                        + pagoTercero.getStrNumeroProductoOrigen()
+                        + "] Producto destino(Identificacion Beneficiario):["
+                        + pagoTercero.getStrIdentBeneficiario() + "]");
+                strMensajeError += "Falló control de beneficiarios, beneficiario no cumple regla. ";
+            }
+
+            if ((TiposServicioLocalEnum.CONTROL.getVal().equals(beneficiario.getStrTipoServicio())
+                    || TiposServicioLocalEnum.AVISO_CONTROL.getVal().equals(beneficiario.getStrTipoServicio()))
+                    && pagoTercero.getNumValorPago().compareTo(beneficiario.getNumValorMaxPago()) > 0) {
+
+                LOGGER.error("Valor de archivo: [" + pagoTercero.getNumValorPago()
+                        + "], supera monto máximo permitido para el beneficiario: ["
+                        + beneficiario.getNumValorMaxPago() + "]");
+                strMensajeError = "Valor de archivo: [" + pagoTercero.getNumValorPago()
+                        + "] supera monto máximo permitido para el beneficiario: ["
+                        + beneficiario.getNumValorMaxPago() + "]";
+                pagoTercero.setStrTipoPagoInmediato(
+                        ConstantesLocalEnum.TipoPagoInmediatoLocalEnum.NO_APLICA.getVal());
+            }
+        }
+    }
+
+    // =========================================================
+    // Resultado final
+    // =========================================================
+    boolean valido = Utilidades.EsVacio(strMensajeError);
+    boolean canalPagoInmediato = ConstantesLocalEnum.TipoPagoInmediatoLocalEnum.MOVIL.getVal()
+            .equals(pagoTercero.getStrTipoPagoInmediato());
+
+    return new ValidacionBeneficiario(valido, canalPagoInmediato, strMensajeError, beneficiario);
+}
