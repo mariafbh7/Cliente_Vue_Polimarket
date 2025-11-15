@@ -37,8 +37,9 @@ const items = [
   { label: 'Clientes',  icon: 'pi pi-users',    to: '/customers' },
   { label: 'Productos', icon: 'pi pi-box',      to: '/products' },
   { label: 'Login',     icon: 'pi pi-sign-in',  to: '/login' },
-  { label: 'Registrar', icon: 'pi pi-user-plus', to: '/salesperson/create' }
+  { label: 'Registrar', icon: 'pi pi-user-plus', to: '/register' }
 ]
+
 </script>
 
 <style scoped>

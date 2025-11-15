@@ -17,7 +17,7 @@ const router = createRouter({
         { path: '/',          name: 'home',      component: Home,      meta: { requiresAuth: true } },
         { path: '/customers', name: 'customers', component: Customers, meta: { requiresAuth: true } },
         { path: '/products',  name: 'products',  component: Products,  meta: { requiresAuth: true } },
-        { path: '/Registrar', name: 'products',  component: Register,  meta: { requiresAuth: true } },
+        { path: '/register', name: 'register',  component: Register,  meta: { requiresAuth: true } },
         // Cualquier otra → login
         { path: '/:pathMatch(.*)*', redirect: '/login' }
     ]
